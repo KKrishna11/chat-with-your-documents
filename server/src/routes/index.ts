@@ -15,8 +15,10 @@ import {
 } from '../auth.js';
 import { db, newId, nowIso } from '../db.js';
 import { env } from '../env.js';
+import { answerQuestion } from '../answer.js';
 import { ingestVersion, purgeVersionData } from '../ingest/pipeline.js';
 import { providerInfo } from '../llm/provider.js';
+import { retrieve } from '../retrieval.js';
 
 export const router = Router();
 
@@ -295,8 +297,6 @@ router.post('/chat', requireUser, async (req: Request, res: Response) => {
   ).run(userMessageId, conversation.id, userId, 'user', asked, nowIso());
 
   try {
-    const { retrieve } = await import('../retrieval.js');
-    const { answerQuestion } = await import('../answer.js');
     const hits = await retrieve(userId, asked);
     const result = await answerQuestion(asked, hits);
 
