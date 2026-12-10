@@ -46,26 +46,50 @@ function quoteFor(text: string, question: string): string {
     .map((t) => t.replace(/^-+|-+$/g, ''))
     .filter((t) => t.length > 2);
 
-  const lines = text.split('\n').filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return text.slice(0, 240);
-
-  const scored = lines.map((line, index) => {
-    const haystack = line.toLowerCase();
-    let score = 0;
+  const score = (candidate: string) => {
+    const haystack = candidate.toLowerCase();
+    let total = 0;
     for (const term of terms) {
       if (!haystack.includes(term)) continue;
-      // A code, SKU or number the user actually typed is the strongest signal,
-      // and a line matching several words beats a header row that matches one.
-      score += /[0-9]/.test(term) || term.includes('-') ? 4 : 1;
+      // A code, SKU or number the user actually typed is the strongest signal.
+      total += /[0-9]/.test(term) || term.includes('-') ? 4 : 1;
     }
-    // Table rows carry the values; prefer them over a section heading on a tie.
-    if (line.includes('|')) score += 1;
-    return { line, index, score };
+    return total;
+  };
+
+  const cap = (value: string) => (value.length > 400 ? `${value.slice(0, 397)}...` : value);
+
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  if (lines.length === 0) return cap(text.trim());
+
+  let bestIndex = 0;
+  let bestScore = -1;
+  lines.forEach((line, i) => {
+    const s = score(line);
+    if (s > bestScore) {
+      bestScore = s;
+      bestIndex = i;
+    }
   });
 
-  scored.sort((x, y) => y.score - x.score || x.index - y.index);
-  const best = scored[0].line.trim();
-  return best.length > 320 ? `${best.slice(0, 317)}...` : best;
+  const bestLine = lines[bestIndex];
+  // A table row is already a complete unit.
+  if (bestLine.includes('|')) return cap(bestLine);
+
+  // A PDF line usually wraps mid-sentence, so extend forward by whole lines until
+  // the quote ends on sentence punctuation. That keeps a citation readable without
+  // cutting it at "Leave must be requested 7".
+  let quote = bestLine;
+  let cursor = bestIndex;
+  const endsSentence = (value: string) => /[.!?]["')\]]?$/.test(value);
+  while (!endsSentence(quote) && cursor + 1 < lines.length && quote.length < 320) {
+    const next = lines[cursor + 1];
+    if (next.includes('|')) break;
+    cursor += 1;
+    quote = `${quote} ${next}`;
+  }
+
+  return cap(quote.trim());
 }
 
 /** No-key mode: answer by quoting the retrieved passages, with their citations. */

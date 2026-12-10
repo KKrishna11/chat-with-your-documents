@@ -48,8 +48,12 @@ async function upload(who, file, { documentId, title } = {}) {
 
 async function waitReady(who, documentId, label) {
   for (let i = 0; i < 60; i += 1) {
-    const { body } = await call(who, '/api/documents');
-    const doc = body.documents.find((d) => d.id === documentId);
+    const res = await call(who, '/api/documents');
+    if (!res.body.documents) {
+      check(`${label} indexed`, false, `document list failed: ${res.status} ${JSON.stringify(res.body)}`);
+      return null;
+    }
+    const doc = res.body.documents.find((d) => d.id === documentId);
     if (doc && doc.status !== 'processing') {
       check(`${label} indexed`, doc.status === 'ready', doc.error || doc.status);
       return doc;
@@ -64,10 +68,22 @@ const ask = async (who, question) =>
   (await call(who, '/api/chat', { method: 'POST', body: JSON.stringify({ question }) })).body.message;
 
 // ---------------------------------------------------------------- run
+// Refuse to run against something already on the port: a stale server would be
+// reused and the test would silently read someone else's database.
+try {
+  const existing = await fetch(`${BASE}/api/health`);
+  if (existing.ok) {
+    console.error(`Something is already listening on ${BASE}. Stop it first (npm run smoke uses port ${PORT}).`);
+    process.exit(1);
+  }
+} catch {}
+
 fs.rmSync(DATA_DIR, { recursive: true, force: true });
+// detached so the whole process tree (npx -> tsx -> node) can be killed at the end.
 const server = spawn('npx', ['tsx', 'server/src/index.ts'], {
   env: { ...process.env, PORT: String(PORT), DATA_DIR },
   stdio: ['ignore', 'pipe', 'pipe'],
+  detached: true,
 });
 server.stderr.on('data', (d) => process.env.SMOKE_VERBOSE && process.stderr.write(d));
 
@@ -80,8 +96,9 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
 
-  await signup('A', 'a@smoke.test');
-  await signup('B', 'b@smoke.test');
+  const a = await signup('A', 'a@smoke.test');
+  const b = await signup('B', 'b@smoke.test');
+  check('signup works', a.status === 201 && b.status === 201, `${a.status}/${b.status} ${JSON.stringify(a.body)}`);
 
   // --- citations + table reconstruction
   const v1 = await upload('A', 'agreement-v1.pdf');
@@ -151,7 +168,11 @@ try {
   const anon = await fetch(`${BASE}/api/documents`);
   check('signed-out request is rejected', anon.status === 401, String(anon.status));
 } finally {
-  server.kill('SIGTERM');
+  try {
+    process.kill(-server.pid, 'SIGTERM');
+  } catch {
+    server.kill('SIGTERM');
+  }
 }
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);

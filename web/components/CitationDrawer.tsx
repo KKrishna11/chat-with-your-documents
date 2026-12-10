@@ -76,11 +76,32 @@ export default function CitationDrawer({
 
 function splitOnQuote(text: string, quote: string) {
   const needle = quote.replace(/\.\.\.$/, '').trim();
-  const at = needle ? text.indexOf(needle) : -1;
+  if (!needle) return { before: text, match: '', after: '' };
+
+  const exact = text.indexOf(needle);
+  if (exact !== -1) {
+    return { before: text.slice(0, exact), match: needle, after: text.slice(exact + needle.length) };
+  }
+
+  // A reflowed quote will not match the page's line breaks, so compare with
+  // whitespace collapsed and map the match back to the original offsets.
+  let flat = '';
+  const map: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      if (flat.endsWith(' ')) continue;
+      flat += ' ';
+    } else {
+      flat += ch;
+    }
+    map.push(i);
+  }
+  const flatNeedle = needle.replace(/\s+/g, ' ');
+  const at = flat.indexOf(flatNeedle);
   if (at === -1) return { before: text, match: '', after: '' };
-  return {
-    before: text.slice(0, at),
-    match: text.slice(at, at + needle.length),
-    after: text.slice(at + needle.length),
-  };
+
+  const start = map[at];
+  const end = map[Math.min(at + flatNeedle.length - 1, map.length - 1)] + 1;
+  return { before: text.slice(0, start), match: text.slice(start, end), after: text.slice(end) };
 }

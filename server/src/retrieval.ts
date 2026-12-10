@@ -180,13 +180,29 @@ export async function retrieve(userId: string, query: string): Promise<Hit[]> {
   const byId = new Map(rows.map((r) => [r.id, r]));
 
   const terms = queryTerms(query);
+  const matchedCount = (text: string) => {
+    const haystack = text.toLowerCase();
+    return terms.filter((t) => haystack.includes(t.slice(0, Math.min(6, t.length)))).length;
+  };
 
-  return ranked.flatMap(([id, score]) => {
+  const hits: Hit[] = [];
+  ranked.forEach(([id, score], rank) => {
     const row = byId.get(id);
-    if (!row) return [];
+    if (!row) return;
     const vectorScore = vectorScores.get(id) ?? null;
-    if (!isRelevant(row.text, terms, vectorScore)) return [];
-    return [{
+    if (!isRelevant(row.text, terms, vectorScore)) return;
+
+    // The best hit is always kept. Other hits have to earn their place: sharing one
+    // common word ("days") with the question is how an unrelated page ends up in the
+    // citation list next to the right answer.
+    if (rank > 0 && terms.length > 0) {
+      const matched = matchedCount(row.text);
+      const distinctive = terms.filter(isDistinctive).some((t) => row.text.toLowerCase().includes(t));
+      if (matched < 2 || matched / terms.length < 0.5) {
+        if (!distinctive) return;
+      }
+    }
+    hits.push({
       chunkId: row.id,
       documentId: row.document_id,
       documentTitle: row.title,
@@ -198,6 +214,8 @@ export async function retrieve(userId: string, query: string): Promise<Hit[]> {
       score,
       keywordRank: keywordRankById.get(id) ?? null,
       vectorScore,
-    }];
+    });
   });
+
+  return hits;
 }
