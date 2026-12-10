@@ -7,3 +7,5 @@ data/
 *.log
 .DS_Store
 demo/*.webm
+*.tsbuildinfo
+demo/raw/
