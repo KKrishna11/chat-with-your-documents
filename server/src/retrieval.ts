@@ -192,13 +192,13 @@ export async function retrieve(userId: string, query: string): Promise<Hit[]> {
     const vectorScore = vectorScores.get(id) ?? null;
     if (!isRelevant(row.text, terms, vectorScore)) return;
 
-    // The best hit is always kept. Other hits have to earn their place: sharing one
-    // common word ("days") with the question is how an unrelated page ends up in the
+    // Every hit has to earn its place, including the top one: sharing one common
+    // word ("days") with the question is how an unrelated page ends up in the
     // citation list next to the right answer.
     if (rank > 0 && terms.length > 0) {
       const matched = matchedCount(row.text);
       const distinctive = terms.filter(isDistinctive).some((t) => row.text.toLowerCase().includes(t));
-      if (matched < 2 || matched / terms.length < 0.5) {
+      if (matched < 2 || matched / terms.length < 0.6) {
         if (!distinctive) return;
       }
     }
@@ -216,6 +216,29 @@ export async function retrieve(userId: string, query: string): Promise<Hit[]> {
       vectorScore,
     });
   });
+
+  // Never return nothing just because everything was weak: if the filter removed
+  // every hit, fall back to the best-ranked relevant one so the user still sees
+  // what the search found.
+  if (hits.length === 0) {
+    const [id] = ranked[0] ?? [];
+    const row = id ? byId.get(id) : undefined;
+    if (row && isRelevant(row.text, terms, vectorScores.get(row.id) ?? null)) {
+      hits.push({
+        chunkId: row.id,
+        documentId: row.document_id,
+        documentTitle: row.title,
+        versionId: row.version_id,
+        version: row.version,
+        pageNumber: row.page_number,
+        text: row.text,
+        suspicious: row.suspicious === 1,
+        score: ranked[0][1],
+        keywordRank: keywordRankById.get(row.id) ?? null,
+        vectorScore: vectorScores.get(row.id) ?? null,
+      });
+    }
+  }
 
   return hits;
 }
